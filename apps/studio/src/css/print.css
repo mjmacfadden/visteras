@@ -1,34 +1,54 @@
-@media print{
-	body{
-		background:none !important;
-		background: #fff;
-		background-color: #fff;
-		font-family: Arial,Helvetica,Verdana;
-		width:auto !important;
-		padding:5px !important;
-		font-size: 12px;
+/* Print-only canvas container stays hidden on screen */
+#studio_print_root {
+	display: none;
+}
+
+@media print {
+	html,
+	body {
+		margin: 0 !important;
+		padding: 0 !important;
+		width: 100% !important;
+		height: 100% !important;
+		min-width: 0 !important;
+		min-height: 0 !important;
+		background: #fff !important;
+		overflow: hidden !important;
 	}
-	progress,
-	.menu,
-	.sidebar_left,
-	.sidebar_right,
-	.submenu,
-	.main_menu{
-		display: none;
-		height: 0;
-		width: 0;
+
+	/* Hide all Studio UI chrome (tabs, menus, rulers, status bar, sidebars, popups) */
+	body > *:not(#studio_print_root) {
+		display: none !important;
 	}
-	.main_wrapper{
-		margin:0px;
-		padding:0px;
+
+	/* Center the canvas horizontally and vertically within the printable page box */
+	#studio_print_root {
+		display: flex !important;
+		align-items: center !important;
+		justify-content: center !important;
+		width: 100% !important;
+		height: 100% !important;
+		margin: 0 !important;
+		padding: 0 !important;
+		border: 0 !important;
+		background: transparent !important;
+		break-inside: avoid;
+		page-break-inside: avoid;
 	}
-	canvas{
-		border:0px;
-		position: absolute;
-		top:0px;
-		left:0px;
-	}
-	.canvas_wrapper canvas{
-		border:0;
+
+	#studio_print_root .studio_print_canvas {
+		display: block !important;
+		margin: 0 !important;
+		padding: 0 !important;
+		border: 0 !important;
+		outline: 0 !important;
+		box-shadow: none !important;
+		background: transparent !important;
+		max-width: none !important;
+		max-height: none !important;
+		position: static !important;
+		flex-shrink: 0 !important;
+		break-inside: avoid;
+		page-break-inside: avoid;
 	}
 }

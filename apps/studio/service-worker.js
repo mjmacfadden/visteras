@@ -1,5 +1,5 @@
-var CACHE_NAME = 'visteras-studio-shell-v94';
-var CDN_ML_CACHE = 'visteras-studio-cdn-ml-v94';
+var CACHE_NAME = 'visteras-studio-shell-v96';
+var CDN_ML_CACHE = 'visteras-studio-cdn-ml-v96';
 var APP_SHELL = [
 	'./',
 	'./index.html',
@@ -31,8 +31,8 @@ function is_model_weight_url(url) {
 }
 
 function is_dist_script(url) {
-	// Async chunks + workers under /dist/ — must not be served cache-first across upgrades.
-	return /\/dist\/[^?]+\.js(\?|$)/.test(url);
+	// Async chunks + workers under /dist/ and bundled templates — must not be served stale cache-first across upgrades.
+	return /\/dist\/[^?]+\.js(\?|$)/.test(url) || /\/templates\/[^?]+(\?|$)/.test(url);
 }
 
 self.addEventListener('install', function (event) {

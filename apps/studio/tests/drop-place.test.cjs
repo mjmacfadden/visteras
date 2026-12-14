@@ -12,10 +12,14 @@ vm.runInContext(src + '\nthis.lib={is_placeable_image,drop_mode,fit_place_rect,i
 const { is_placeable_image, drop_mode, fit_place_rect, is_blank_start_document } = ctx.lib;
 const png = { name: 'a.png', type: 'image/png' };
 const jpgNoType = { name: 'b.JPG', type: '' };
+const heicNoType = { name: 'IMG_0001.HEIC', type: '' };
+const heifTyped = { name: 'photo.heif', type: 'image/heif' };
 
 test('raster images are placeable; psd, svg, vsd and fonts are not', () => {
 	assert.ok(is_placeable_image(png));
 	assert.ok(is_placeable_image(jpgNoType));
+	assert.ok(is_placeable_image(heicNoType));
+	assert.ok(is_placeable_image(heifTyped));
 	assert.ok(!is_placeable_image({ name: 'x.psd', type: 'image/vnd.adobe.photoshop' }));
 	assert.ok(!is_placeable_image({ name: 'x.svg', type: 'image/svg+xml' }));
 	assert.ok(!is_placeable_image({ name: 'x.vsd', type: '' }));
@@ -23,7 +27,7 @@ test('raster images are placeable; psd, svg, vsd and fonts are not', () => {
 });
 
 test('drop onto a working document places; shift, empty doc or mixed files open', () => {
-	assert.strictEqual(drop_mode({ files: [png, jpgNoType] }), 'place');
+	assert.strictEqual(drop_mode({ files: [png, jpgNoType, heicNoType] }), 'place');
 	assert.strictEqual(drop_mode({ files: [png], shiftKey: true }), 'open');
 	assert.strictEqual(drop_mode({ files: [png], documentEmpty: true }), 'open');
 	assert.strictEqual(drop_mode({ files: [png], hasDocument: false }), 'open');

@@ -1846,8 +1846,8 @@ class Base_layers_class {
 	 */
 	get_sorted_layers() {
 		return config.layers.concat().sort(
-			//sort function
-			(a, b) => b.order - a.order
+			//sort function (highest order first; deterministic id tie-break matching layer-tree)
+			(a, b) => ((b.order || 0) - (a.order || 0)) || ((b.id || 0) - (a.id || 0))
 		);
 	}
 
