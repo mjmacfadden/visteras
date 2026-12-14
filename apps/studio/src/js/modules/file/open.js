@@ -14,6 +14,8 @@ import { migrate_layer_clipping } from './../../libs/layer-clip.js';
 import { migrate_psd_unsupported_curves } from './../../libs/curves.js';
 import { migrate_psd_unsupported_levels } from './../../libs/levels.js';
 import { drop_mode, fit_place_rect, is_blank_start_document } from './../../libs/drop-routing.js';
+import { is_heic_file_hint, is_heic_blob, decode_heic_to_data_url } from './../../libs/heic.js';
+import { STUDIO_TEMPLATES } from './../../libs/templates.js';
 
 var instance = null;
 
@@ -117,7 +119,7 @@ class File_open_class {
 		a.setAttribute("id", "file_open_as_layer");
 		a.type = 'file';
 		a.multiple = 'multiple';
-		a.accept = 'image/*,.psd,.piskel,.ttf,.otf,.woff,.woff2,image/vnd.adobe.photoshop,image/x-photoshop';
+		a.accept = 'image/*,.heic,.heif,.hif,image/heic,image/heif,.psd,.piskel,.ttf,.otf,.woff,.woff2,image/vnd.adobe.photoshop,image/x-photoshop';
 		document.getElementById("tmp").appendChild(a);
 		document.getElementById('file_open_as_layer').addEventListener('change', function (e) {
 			_this.open_handler_as_layer(e, { smart: true });
@@ -198,7 +200,8 @@ class File_open_class {
 				continue;
 			}
 
-			if (!f.type.match('image.*') && !isPiskel && !f.name.match(/\.(png|jpg|jpeg|webp|gif|avif|piskel)/i)) {
+			var isHeic = typeof is_heic_file_hint === 'function' && is_heic_file_hint(f);
+			if (!f.type.match('image.*') && !isHeic && !isPiskel && !f.name.match(/\.(png|jpg|jpeg|webp|gif|avif|heic|heif|hif|piskel)/i)) {
 				alertify.error('Wrong file type, must be image, psd, piskel, or font.');
 				continue;
 			}
@@ -221,20 +224,20 @@ class File_open_class {
 	 * Smart Layer in the same undo step.
 	 */
 	async place_image_file(file, order, options = {}) {
-		const readResult = await this.read_file_async(file, 'dataURL');
+		const dataUrl = await this.read_image_data_url(file);
 		const image = await new Promise((resolve, reject) => {
 			const img = new Image();
 			img.onload = () => resolve(img);
 			img.onerror = reject;
-			img.src = readResult.result;
+			img.src = dataUrl;
 		});
 		const isOpaque = /^image\/(jpe?g|heic|heif|bmp)$/i.test(file.type || '') ||
-			/\.(jpe?g|heic|heif|bmp)$/i.test(file.name || '');
+			/\.(jpe?g|heic|heif|hif|bmp)$/i.test(file.name || '');
 		const rect = fit_place_rect(image.naturalWidth, image.naturalHeight, config.WIDTH, config.HEIGHT);
 		const new_layer = {
 			name: file.name.replace(/\.[a-z0-9]+$/i, '') || file.name,
 			type: 'image',
-			data: readResult.result,
+			data: dataUrl,
 			order: order,
 			x: rect.x,
 			y: rect.y,
@@ -277,7 +280,7 @@ class File_open_class {
 		a.setAttribute("id", "file_open");
 		a.type = 'file';
 		a.multiple = 'multiple';
-		a.accept = '.vsd,image/*,.json,.psd,.piskel,.ttf,.otf,.woff,.woff2,application/json,application/x-visteras-studio,image/vnd.adobe.photoshop,image/x-photoshop';
+		a.accept = '.vsd,image/*,.heic,.heif,.hif,image/heic,image/heif,.json,.psd,.piskel,.ttf,.otf,.woff,.woff2,application/json,application/x-visteras-studio,image/vnd.adobe.photoshop,image/x-photoshop';
 		document.getElementById("tmp").appendChild(a);
 		document.getElementById('file_open').addEventListener('change', function (e) {
 			_this.open_handler(e);
@@ -285,6 +288,121 @@ class File_open_class {
 
 		//force click
 		document.querySelector('#file_open').click();
+	}
+
+	/**
+	 * Opens a picker dialog to choose one of Studio's bundled template files.
+	 */
+	open_template() {
+		var _this = this;
+		var templates = Array.isArray(STUDIO_TEMPLATES) ? STUDIO_TEMPLATES : [];
+		if (templates.length === 0) {
+			alertify.error('No templates available.');
+			return;
+		}
+
+		var selectedId = templates[0].id;
+		var escapeHtml = function (str) {
+			return String(str || '')
+				.replace(/&/g, '&amp;')
+				.replace(/</g, '&lt;')
+				.replace(/>/g, '&gt;')
+				.replace(/"/g, '&quot;');
+		};
+
+		var cardsHtml = templates.map(function (tpl, idx) {
+			var activeClass = idx === 0 ? ' active' : '';
+			return '<button type="button" class="studio_template_card' + activeClass + '" data-template-id="' + escapeHtml(tpl.id) + '" aria-pressed="' + (idx === 0 ? 'true' : 'false') + '">' +
+				'<div class="studio_template_thumb">' +
+				'<img src="' + escapeHtml(tpl.thumbnail) + '" alt="' + escapeHtml(tpl.name) + '" loading="lazy" />' +
+				'</div>' +
+				'<div class="studio_template_meta">' +
+				'<div class="studio_template_name">' + escapeHtml(tpl.name) + '</div>' +
+				'<div class="studio_template_desc">' + escapeHtml(tpl.description) + '</div>' +
+				'</div>' +
+				'</button>';
+		}).join('');
+
+		var settings = {
+			title: 'Open from Template',
+			className: 'studio_template_dialog',
+			params: [
+				{ html: '<div class="studio_template_picker" id="studio_template_picker">' + cardsHtml + '</div>' },
+			],
+			on_load: function () {
+				var okBtn = _this.POP.el && _this.POP.el.querySelector('[data-id="popup_ok"]');
+				if (okBtn) {
+					okBtn.textContent = 'Open';
+				}
+				var picker = document.getElementById('studio_template_picker');
+				if (!picker) return;
+				var cards = picker.querySelectorAll('.studio_template_card');
+				cards.forEach(function (card) {
+					card.addEventListener('click', function () {
+						selectedId = card.getAttribute('data-template-id');
+						cards.forEach(function (c) {
+							var isActive = c === card;
+							c.classList.toggle('active', isActive);
+							c.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+						});
+					});
+					card.addEventListener('dblclick', function () {
+						selectedId = card.getAttribute('data-template-id');
+						_this.POP.hide();
+						_this.open_template_file(selectedId);
+					});
+				});
+			},
+			on_finish: function () {
+				_this.open_template_file(selectedId);
+			},
+		};
+		this.POP.show(settings);
+	}
+
+	/**
+	 * Fetches and opens a bundled template by id or template descriptor.
+	 * @param {string|object} templateOrId
+	 */
+	async open_template_file(templateOrId) {
+		var templates = Array.isArray(STUDIO_TEMPLATES) ? STUDIO_TEMPLATES : [];
+		var template = (typeof templateOrId === 'string')
+			? templates.find(function (t) { return t.id === templateOrId; })
+			: templateOrId;
+		if (!template || !template.file) {
+			alertify.error('Template not found.');
+			return;
+		}
+
+		try {
+			var response = await window.fetch(template.file, { cache: 'no-cache' });
+			if (!response.ok) {
+				throw new Error('Failed to load template (' + response.status + ').');
+			}
+			var filename = template.filename || template.file.split('/').pop() || (template.name + '.psd');
+			var format = (template.format || '').toLowerCase();
+			if (format === 'psd' || /\.psd$/i.test(filename)) {
+				var buffer = await response.arrayBuffer();
+				var psdMod = await import(/* webpackChunkName: "psd" */ './../../libs/psd.js');
+				await psdMod.load_psd(buffer, filename);
+			} else if (format === 'vsd' || format === 'json' || /\.(vsd|json)$/i.test(filename)) {
+				var text = await response.text();
+				if (app.Documents && typeof app.Documents.create_document_from_json === 'function') {
+					await app.Documents.create_document_from_json(text, filename);
+				} else {
+					await this.load_json(text, filename);
+				}
+			} else {
+				var blob = await response.blob();
+				var dataUrl = await this.read_image_data_url(blob);
+				if (app.Documents && typeof app.Documents.create_document_from_image === 'function') {
+					await app.Documents.create_document_from_image({ name: filename, data: dataUrl });
+				}
+			}
+		} catch (err) {
+			console.error('[Template] Failed to open template:', err);
+			alertify.error('Failed to open template: ' + (err && err.message ? err.message : err));
+		}
 	}
 	
 	/**
@@ -645,6 +763,14 @@ class File_open_class {
 		});
 	}
 
+	async read_image_data_url(file) {
+		if (typeof is_heic_blob === 'function' && await is_heic_blob(file)) {
+			return await decode_heic_to_data_url(file);
+		}
+		const readResult = await this.read_file_async(file, 'dataURL');
+		return readResult.result;
+	}
+
 	async open_handler(e) {
 		var _this = this;
 		var files = e.target?.files;
@@ -715,7 +841,9 @@ class File_open_class {
 				f.type === 'application/photoshop' ||
 				f.type === 'application/psd';
 
-			if (!f.type.match('image.*') && !isJson && !isPsd && !isPiskel && !f.name.match(/\.(vsd|png|jpg|jpeg|webp|gif|avif|psd|piskel)/i)) {
+			var isHeic = typeof is_heic_file_hint === 'function' && is_heic_file_hint(f);
+
+			if (!f.type.match('image.*') && !isHeic && !isJson && !isPsd && !isPiskel && !f.name.match(/\.(vsd|png|jpg|jpeg|webp|gif|avif|heic|heif|hif|psd|piskel)/i)) {
 				if(dir_opened == false) {
 					alertify.error('Wrong file type, must be vsd, image, json, psd, piskel, or font.');
 				}
@@ -725,8 +853,38 @@ class File_open_class {
 				this.SAVE_NAME = f.name.split('.')[f.name.split('.').length - 2];
 			}
 
-			var readAs = (isJson || isPiskel) ? 'text' : (isPsd ? 'arrayBuffer' : 'dataURL');
+			var isRasterImage = !isPiskel && !isJson && !isPsd && (
+				isHeic ||
+				f.type.match('image.*') ||
+				(f.type == '' && f.name.match(/\.(png|jpg|jpeg|webp|gif|avif|heic|heif|hif)/i))
+			);
 			try {
+				if (isRasterImage) {
+					var imageDataUrl = await this.read_image_data_url(f);
+					if (app.Documents) {
+						await app.Documents.create_document_from_image({
+							name: f.name,
+							data: imageDataUrl,
+							exif: _this.extract_exif(f)
+						});
+					} else {
+						var order = auto_increment + (order_map[f.name] || i);
+						var new_layer = {
+							name: f.name,
+							type: 'image',
+							data: imageDataUrl,
+							order: order,
+							_exif: _this.extract_exif(f)
+						};
+						app.State.do_action(
+							new app.Actions.Bundle_action('open_image', 'Open Image', [
+								new app.Actions.Insert_layer_action(new_layer)
+							])
+						);
+					}
+					continue;
+				}
+				var readAs = (isJson || isPiskel) ? 'text' : (isPsd ? 'arrayBuffer' : 'dataURL');
 				var readResult = await this.read_file_async(f, readAs);
 				if (isPiskel) {
 					var content = readResult.result;
@@ -760,31 +918,12 @@ class File_open_class {
 				} else if (isPsd) {
 					var psdMod = await import(/* webpackChunkName: "psd" */ './../../libs/psd.js');
 					await psdMod.load_psd(readResult.result, f.name, { fileHandle: fileHandles[i] || null });
-				} else if (f.type.match('image.*') || (f.type == '' && f.name.match(/\.(png|jpg|jpeg|webp|gif|avif)/i))) {
-					if (app.Documents) {
-						await app.Documents.create_document_from_image({
-							name: f.name,
-							data: readResult.result,
-							exif: _this.extract_exif(f)
-						});
-					} else {
-						var order = auto_increment + (order_map[f.name] || i);
-						var new_layer = {
-							name: f.name,
-							type: 'image',
-							data: readResult.result,
-							order: order,
-							_exif: _this.extract_exif(f)
-						};
-						app.State.do_action(
-							new app.Actions.Bundle_action('open_image', 'Open Image', [
-								new app.Actions.Insert_layer_action(new_layer)
-							])
-						);
-					}
 				}
 			} catch (err) {
 				console.error('Error reading file:', err);
+				if (isHeic) {
+					alertify.error('Failed to open HEIC image: ' + (err.message || err));
+				}
 			}
 		}
 
@@ -807,25 +946,25 @@ class File_open_class {
 		path = path || "";
 		if (item.isFile) {
 			item.file(async function(file) {
-				var FR = new FileReader();
-				FR.file = file;
-
-				FR.onload = async function (event) {
-					if (this.file.type.match('image.*')
-						//below is fix for firefox, it has empty type
-						|| (this.file.type == '' && this.file.name.match(/\.(png|jpg|jpeg|webp|gif|avif)/g))) {
+				var isHeic = typeof is_heic_file_hint === 'function' && is_heic_file_hint(file);
+				var isImage = isHeic ||
+					(file.type && file.type.match('image.*')) ||
+					(file.type == '' && file.name.match(/\.(png|jpg|jpeg|webp|gif|avif|heic|heif|hif)/i));
+				if (isImage) {
+					try {
+						var dataUrl = await _this.read_image_data_url(file);
 						if (app.Documents) {
 							await app.Documents.create_document_from_image({
-								name: this.file.name,
-								data: event.target.result,
-								exif: _this.extract_exif(this.file)
+								name: file.name,
+								data: dataUrl,
+								exif: _this.extract_exif(file)
 							});
 						} else {
 							var new_layer = {
-								name: this.file.name,
+								name: file.name,
 								type: 'image',
-								data: event.target.result,
-								_exif: _this.extract_exif(this.file)
+								data: dataUrl,
+								_exif: _this.extract_exif(file)
 							};
 							app.State.do_action(
 								new app.Actions.Bundle_action('open_image', 'Open Image', [
@@ -833,10 +972,13 @@ class File_open_class {
 								])
 							);
 						}
+					} catch (err) {
+						console.error('Error reading dropped folder image:', err);
+						if (isHeic) {
+							alertify.error('Failed to open HEIC image: ' + (err.message || err));
+						}
 					}
-				};
-
-				FR.readAsDataURL(file);
+				}
 
 				//sleep after last image import, it maybe not be finished yet
 				await new Promise(r => setTimeout(r, 10));
@@ -920,47 +1062,47 @@ class File_open_class {
 			const response = await fetch(url);
 			if (!response.ok) throw new Error('Fetch failed with status ' + response.status);
 			const blob = await response.blob();
-			const reader = new FileReader();
-			reader.onload = async function () {
-				const dataUrl = reader.result;
+			const isHeicUrl = (typeof is_heic_file_hint === 'function' && is_heic_file_hint({ name: layer_name, type: blob.type })) ||
+				(typeof is_heic_blob === 'function' && await is_heic_blob(blob));
+			const dataUrl = isHeicUrl
+				? await decode_heic_to_data_url(blob)
+				: (await this.read_file_async(blob, 'dataURL')).result;
 
-				if (as_layer) {
-					await _this.insert_image_as_layer({
+			if (as_layer) {
+				await _this.insert_image_as_layer({
+					name: layer_name,
+					data: dataUrl,
+					fitToCanvas: true,
+				});
+				alertify.success(`Added "${layer_name}" as layer.`);
+			} else if (app.Documents) {
+				await app.Documents.create_document_from_image({
+					name: layer_name,
+					data: dataUrl,
+				});
+			} else {
+				const img = new Image();
+				img.crossOrigin = "Anonymous";
+				img.onload = function () {
+					var new_layer = {
 						name: layer_name,
+						type: 'image',
+						link: img,
 						data: dataUrl,
-						fitToCanvas: true,
-					});
-					alertify.success(`Added "${layer_name}" as layer.`);
-				} else if (app.Documents) {
-					await app.Documents.create_document_from_image({
-						name: layer_name,
-						data: dataUrl,
-					});
-				} else {
-					const img = new Image();
-					img.crossOrigin = "Anonymous";
-					img.onload = function () {
-						var new_layer = {
-							name: layer_name,
-							type: 'image',
-							link: img,
-							data: dataUrl,
-							width: img.width,
-							height: img.height,
-							width_original: img.width,
-							height_original: img.height,
-						};
-						app.State.do_action(
-							new app.Actions.Bundle_action('open_file_url', 'Open File URL', [
-								new app.Actions.Insert_layer_action(new_layer),
-								new app.Actions.Autoresize_canvas_action(img.width, img.height, null, true, true)
-							])
-						);
+						width: img.width,
+						height: img.height,
+						width_original: img.width,
+						height_original: img.height,
 					};
-					img.src = dataUrl;
-				}
-			};
-			reader.readAsDataURL(blob);
+					app.State.do_action(
+						new app.Actions.Bundle_action('open_file_url', 'Open File URL', [
+							new app.Actions.Insert_layer_action(new_layer),
+							new app.Actions.Autoresize_canvas_action(img.width, img.height, null, true, true)
+						])
+					);
+				};
+				img.src = dataUrl;
+			}
 		} catch (err) {
 			console.warn('Direct blob fetch failed, falling back to crossOrigin Image:', err);
 			var img = new Image();

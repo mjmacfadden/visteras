@@ -8,6 +8,7 @@ import {
 	resolve_insert_parent_id,
 	next_order,
 	would_cycle,
+	compute_reparent_updates,
 } from './../../libs/layer-tree.js';
 import alertify from './../../../../node_modules/alertifyjs/build/alertify.min.js';
 
@@ -217,62 +218,19 @@ class Layer_group_class {
 		}
 
 		// Preserve relative stack order (ascending = bottom → top).
-		layers.sort((a, b) => (a.order || 0) - (b.order || 0));
+		layers.sort((a, b) => ((a.order || 0) - (b.order || 0)) || ((a.id || 0) - (b.id || 0)));
 
-		const ref = reference_layer_id
-			? app.Layers.get_layer(parseInt(reference_layer_id, 10))
-			: null;
-
-		const n = layers.length;
-		const orders = [];
-		if (ref) {
-			if (place_above) {
-				// Block sits just above the reference (higher order = higher in stack).
-				const base = (ref.order || 0) + 0.5;
-				for (let i = 0; i < n; i++) {
-					orders.push(base + i * 0.001);
-				}
-			} else {
-				// Block sits just below the reference; top of block closest to ref.
-				const top = (ref.order || 0) - 0.5;
-				for (let i = 0; i < n; i++) {
-					orders.push(top - (n - 1 - i) * 0.001);
-				}
-			}
-		} else {
-			let o = next_order();
-			for (let i = 0; i < n; i++) {
-				orders.push(o + i);
-			}
-		}
-
-		const actions = [];
-		for (let i = 0; i < n; i++) {
-			const layer = layers[i];
-			const new_order = orders[i];
-			const updates = { parent_id: tp, order: new_order };
-			actions.push(new app.Actions.Update_layer_action(layer.id, updates));
-
-			if (is_group(layer)) {
-				const shift = new_order - (layer.order || 0);
-				if (shift !== 0) {
-					for (const did of get_descendant_ids(layer.id)) {
-						const dlayer = app.Layers.get_layer(did);
-						if (dlayer) {
-							actions.push(
-								new app.Actions.Update_layer_action(did, {
-									order: (dlayer.order || 0) + shift,
-								})
-							);
-						}
-					}
-				}
-			}
-		}
-
-		const label = n > 1 ? 'Move Layers' : 'Move Layer';
-		const name = n > 1 ? 'reparent_layers' : 'reparent_layer';
 		const moved_ids = layers.map((l) => l.id);
+		const ref_id = reference_layer_id ? parseInt(reference_layer_id, 10) : 0;
+		const computed = compute_reparent_updates(config.layers, moved_ids, tp, ref_id, !!place_above);
+		if (!computed.length) return;
+
+		const actions = computed.map(
+			(entry) => new app.Actions.Update_layer_action(entry.id, entry.updates)
+		);
+
+		const label = layers.length > 1 ? 'Move Layers' : 'Move Layer';
+		const name = layers.length > 1 ? 'reparent_layers' : 'reparent_layer';
 
 		app.State.do_action(
 			new app.Actions.Bundle_action(name, label, actions)

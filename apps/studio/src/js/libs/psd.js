@@ -105,6 +105,28 @@ const COMPOSITION_TO_PSD = {
 // Do not call toDataURL during PSD open — dual bitmap + dataURL spikes memory on 2K/4K docs.
 
 /**
+ * Extract document resolution (in PPI/DPI) from an ag-psd document's resolutionInfo.
+ * Converts pixels-per-centimeter (PPCM) to PPI.
+ * @param {object} psd
+ * @returns {number|null}
+ */
+export function extract_psd_resolution(psd) {
+	const info = psd && psd.imageResources && psd.imageResources.resolutionInfo;
+	if (!info) return null;
+	let value = Number(info.horizontalResolution);
+	let unit = info.horizontalResolutionUnit;
+	if (!(value > 0)) {
+		value = Number(info.verticalResolution);
+		unit = info.verticalResolutionUnit;
+	}
+	if (!(value > 0) || !Number.isFinite(value)) return null;
+	if (unit === 'PPCM') {
+		value = value * 2.54;
+	}
+	return Math.round(value * 100) / 100;
+}
+
+/**
  * Parses and loads a PSD file into Vantage Point.
  * 
  * @param {ArrayBuffer|Uint8Array} buffer - The raw binary PSD file data
@@ -179,7 +201,7 @@ export async function load_psd(buffer, filename, options = {}) {
 						composition = 'source-over';
 					}
 					const isClipping = Boolean(node.clipping);
-					layers.push({
+					const groupLayer = {
 						id: groupId,
 						name: node.name || ('Group ' + groupId),
 						type: 'group',
@@ -189,7 +211,7 @@ export async function load_psd(buffer, filename, options = {}) {
 						visible: visible,
 						composition: composition,
 						clipped: isClipping,
-						order: orderCounter++,
+						order: 0,
 						x: 0,
 						y: 0,
 						width: null,
@@ -198,8 +220,10 @@ export async function load_psd(buffer, filename, options = {}) {
 						link: null,
 						filters: convert_psd_effects_to_filters(node),
 						mask: null,
-					});
+					};
 					import_psd_nodes(node.children || [], groupId);
+					groupLayer.order = orderCounter++;
+					layers.push(groupLayer);
 				} else {
 					const convertedLayer = convert_psd_layer(node, idCounter, docWidth, docHeight);
 					if (convertedLayer) {
@@ -266,10 +290,12 @@ export async function load_psd(buffer, filename, options = {}) {
 	}
 
 	// Standard document opening (creates new tab / document)
+	const docResolution = extract_psd_resolution(psd);
 	const docData = {
 		title: title,
 		width: docWidth,
 		height: docHeight,
+		resolution: docResolution,
 		layers: layers,
 		fileHandle: options.fileHandle || null,
 	};
@@ -281,6 +307,7 @@ export async function load_psd(buffer, filename, options = {}) {
 			info: {
 				width: docWidth,
 				height: docHeight,
+				resolution: docResolution || 72,
 				name: title,
 				transparency: true,
 			},
@@ -289,6 +316,9 @@ export async function load_psd(buffer, filename, options = {}) {
 	} else {
 		config.WIDTH = docWidth;
 		config.HEIGHT = docHeight;
+		if (docResolution) {
+			config.resolution = docResolution;
+		}
 		config.layers = layers;
 		config.layer = layers[layers.length - 1];
 		app.Layers.render();
@@ -1053,12 +1083,26 @@ export async function export_psd(layers, docWidth, docHeight, options = {}) {
 		});
 	}
 
+	const resolution = (Number(options.resolution || config.resolution) > 0)
+		? Number(options.resolution || config.resolution)
+		: 72;
+
 	const psd = {
 		width: w,
 		height: h,
 		channels: 4,
 		bitsPerChannel: 8,
 		colorMode: 3,
+		imageResources: {
+			resolutionInfo: {
+				horizontalResolution: resolution,
+				horizontalResolutionUnit: 'PPI',
+				widthUnit: 'Inches',
+				verticalResolution: resolution,
+				verticalResolutionUnit: 'PPI',
+				heightUnit: 'Inches',
+			},
+		},
 		canvas: compositeCanvas,
 		children: psdChildren,
 	};

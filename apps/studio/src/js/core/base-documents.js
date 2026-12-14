@@ -493,7 +493,7 @@ class Base_documents_class {
 				const w = img.width;
 				const h = img.height;
 				const isOpaque = (typeof data === 'string' && (data.startsWith('data:image/jpeg') || data.startsWith('data:image/jpg'))) ||
-					/\.(jpe?g|heic|heif|bmp)$/i.test(name || '');
+					/\.(jpe?g|heic|heif|hif|bmp)$/i.test(name || '');
 
 				const new_layer = {
 					id: 1,
@@ -850,6 +850,7 @@ class Base_documents_class {
 	async create_document_from_psd_data(docData) {
 		const w = parseInt(docData.width) || config.WIDTH || 800;
 		const h = parseInt(docData.height) || config.HEIGHT || 600;
+		const resolution = (Number(docData.resolution) > 0) ? Number(docData.resolution) : 72;
 		const docTitle = docData.title || ('Untitled-' + this.auto_title_count++);
 		const layers = docData.layers || [];
 		let max_id_order = 0;
@@ -867,6 +868,7 @@ class Base_documents_class {
 			doc.smart_sources = {};
 			doc.width = w;
 			doc.height = h;
+			doc.resolution = resolution;
 			doc.layers = layers;
 			doc.layer = activeLayer;
 			doc.selected_layer_ids = activeLayer ? [activeLayer.id] : [1];
@@ -892,6 +894,7 @@ class Base_documents_class {
 				title: docTitle,
 				width: w,
 				height: h,
+				resolution: resolution,
 				layers: layers,
 				layer: activeLayer,
 				selected_layer_ids: activeLayer ? [activeLayer.id] : [1],

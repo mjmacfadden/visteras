@@ -34,7 +34,7 @@ export function get_children(parent_id, layers) {
 	const list = layers || config.layers || [];
 	return list
 		.filter((l) => get_parent_id(l) === pid)
-		.sort((a, b) => (a.order || 0) - (b.order || 0));
+		.sort((a, b) => ((a.order || 0) - (b.order || 0)) || ((a.id || 0) - (b.id || 0)));
 }
 
 export function get_children_desc(parent_id, layers) {
@@ -239,6 +239,118 @@ export function get_effective_layer_filters(layer, layers) {
 	return own.concat(inherited);
 }
 
+/**
+ * Compute collision-free, tree-normalized `{ id, updates }` records when
+ * reparenting / reordering `moving_ids` relative to `reference_layer_id`
+ * under `target_parent_id`.
+ *
+ * Guarantees that the Layers panel tree (`get_tree_rows`) and the flat
+ * compositor paint stack (`get_sorted_layers`, ascending `order` bottom→top)
+ * always agree—including across repeated drags and moves above/below/into groups.
+ */
+export function compute_reparent_updates(layers, moving_ids, target_parent_id, reference_layer_id, place_above) {
+	const list = Array.isArray(layers) ? layers : (config.layers || []);
+	const tp = parseInt(target_parent_id, 10) || 0;
+	const refId = parseInt(reference_layer_id, 10) || 0;
+	const movingSet = new Set((moving_ids || []).map((id) => parseInt(id, 10)).filter((id) => !isNaN(id)));
+	if (!movingSet.size) return [];
+
+	const byId = new Map();
+	for (const l of list) {
+		if (l && l.id != null) byId.set(parseInt(l.id, 10), l);
+	}
+
+	// Build bottom-to-top sibling arrays for root (0) and every group.
+	const childrenByParent = new Map();
+	childrenByParent.set(0, []);
+	for (const l of list) {
+		if (is_group(l)) childrenByParent.set(parseInt(l.id, 10), []);
+	}
+	for (const l of list) {
+		if (!l || l.id == null) continue;
+		const pid = get_parent_id(l);
+		const bucket = childrenByParent.has(pid) ? childrenByParent.get(pid) : childrenByParent.get(0);
+		bucket.push(l);
+	}
+	for (const bucket of childrenByParent.values()) {
+		bucket.sort((a, b) => ((a.order || 0) - (b.order || 0)) || ((a.id || 0) - (b.id || 0)));
+	}
+
+	// Extract moving layers in their current bottom-to-top order.
+	const movingLayers = list
+		.filter((l) => l && movingSet.has(parseInt(l.id, 10)))
+		.sort((a, b) => ((a.order || 0) - (b.order || 0)) || ((a.id || 0) - (b.id || 0)));
+	if (!movingLayers.length) return [];
+
+	// Remove moving layers from their old parent sibling lists.
+	for (const [pid, bucket] of childrenByParent.entries()) {
+		childrenByParent.set(pid, bucket.filter((l) => !movingSet.has(parseInt(l.id, 10))));
+	}
+
+	// Insert moving layers into target parent's sibling list (bottom-to-top).
+	const targetBucket = childrenByParent.has(tp) ? childrenByParent.get(tp) : childrenByParent.get(0);
+	if (tp !== 0 && refId === tp) {
+		// Dropping directly into a group places moved layers at the top of that group.
+		targetBucket.push(...movingLayers);
+	} else if (refId) {
+		const refIdx = targetBucket.findIndex((l) => parseInt(l.id, 10) === refId);
+		if (refIdx === -1) {
+			targetBucket.push(...movingLayers);
+		} else {
+			const insertAt = place_above ? refIdx + 1 : refIdx;
+			targetBucket.splice(insertAt, 0, ...movingLayers);
+		}
+	} else {
+		targetBucket.push(...movingLayers);
+	}
+
+	// Assign contiguous integer orders (1..N) in bottom-to-top tree order:
+	// children first, then their parent group header at the top of its subtree.
+	let nextOrder = 1;
+	const assignedOrder = new Map();
+	const visited = new Set();
+	const assignTree = (pid) => {
+		const kids = childrenByParent.get(pid) || [];
+		for (const layer of kids) {
+			const lid = parseInt(layer.id, 10);
+			if (visited.has(lid)) continue;
+			visited.add(lid);
+			if (is_group(layer)) {
+				assignTree(lid);
+			}
+			assignedOrder.set(lid, nextOrder++);
+		}
+	};
+	assignTree(0);
+
+	// Safety net for any disconnected/cyclic nodes so every layer gets a valid order.
+	for (const l of list) {
+		if (!l || l.id == null) continue;
+		const lid = parseInt(l.id, 10);
+		if (!assignedOrder.has(lid)) {
+			assignedOrder.set(lid, nextOrder++);
+		}
+	}
+
+	const updates = [];
+	for (const l of list) {
+		if (!l || l.id == null) continue;
+		const lid = parseInt(l.id, 10);
+		const nextOrd = assignedOrder.get(lid);
+		const patch = {};
+		if (movingSet.has(lid) && get_parent_id(l) !== tp) {
+			patch.parent_id = tp;
+		}
+		if (l.order !== nextOrd) {
+			patch.order = nextOrd;
+		}
+		if (Object.keys(patch).length > 0) {
+			updates.push({ id: l.id, updates: patch });
+		}
+	}
+	return updates;
+}
+
 export default {
 	is_group,
 	get_parent_id,
@@ -257,4 +369,5 @@ export default {
 	resolve_insert_parent_id,
 	get_inherited_group_filters,
 	get_effective_layer_filters,
+	compute_reparent_updates,
 };

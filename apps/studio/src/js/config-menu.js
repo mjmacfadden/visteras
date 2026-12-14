@@ -24,6 +24,11 @@ const menuDefinition = [
 				target: 'file/open.open_file'
 			},
 			{
+				name: 'Open from Template',
+				ellipsis: true,
+				target: 'file/open.open_template'
+			},
+			{
 				name: 'Place Embedded',
 				ellipsis: true,
 				target: 'file/open.open_file_as_layer'
@@ -32,25 +37,6 @@ const menuDefinition = [
 				name: 'Close',
 				shortcut: 'Ctrl + W',
 				target: 'file/close.close'
-			},
-			{
-				name: 'Open Directory',
-				ellipsis: true,
-				target: 'file/open.open_dir'
-			},
-			{
-				name: 'Open from Webcam',
-				target: 'file/open.open_webcam'
-			},
-			{
-				name: 'Open URL',
-				ellipsis: true,
-				target: 'file/open.open_url'
-			},
-			{
-				name: 'Open Data URL',
-				ellipsis: true,
-				target: 'file/open.open_data_url'
 			},
 			{
 				name: 'Search Images',

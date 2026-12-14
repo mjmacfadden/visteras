@@ -27,6 +27,7 @@ export const ALLOWLIST = [
   { file: 'apps/collage/js/app.js', key: "'visteras_pixabay_endpoint'", reason: 'Pixabay proxy endpoint setting' },
   { file: 'apps/collage/js/app.js', key: "'visteras_pixabay_key'", reason: 'user-supplied Pixabay API key setting' },
   // Publish
+  { file: 'apps/publish/src/lib/rss.ts', key: 'FEED_CACHE_PREFIX + url', reason: 'transient RSS feed response cache (stale fallback, no user document content)' },
   { file: 'apps/publish/src/lib/settings.ts', key: 'COMIC_OPT_IN_KEY', reason: 'comic opt-in preferences' },
   { file: 'apps/publish/src/lib/settings.ts', key: 'SETTINGS_STORAGE_KEY', reason: 'edition settings (feeds, layout prefs)' },
   { file: 'apps/publish/src/pages/index.astro', key: 'LEAD_CUSTOM_URL_KEY', reason: 'lead-story image URL preference' },

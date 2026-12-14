@@ -8,6 +8,7 @@ import Dialog_class from './../../libs/popup.js';
 import alertify from './../../../../node_modules/alertifyjs/build/alertify.min.js';
 import canvasToBlob from './../../../../node_modules/blueimp-canvas-to-blob/js/canvas-to-blob.min.js';
 import filesaver from './../../../../node_modules/file-saver/dist/FileSaver.min.js';
+import { embed_blob_dpi } from './../../libs/image-dpi.js';
 import Tools_settings_class from "../tools/settings";
 
 var instance = null;
@@ -168,7 +169,8 @@ class File_save_class {
 			blob = new Blob([json], { type: 'application/json' });
 		} else if (format === 'PSD') {
 			const psdMod = await import(/* webpackChunkName: "psd" */ './../../libs/psd.js');
-			blob = await psdMod.export_psd_blob(layers, width, height, { filename: handle.name || 'image.psd' });
+			const resolution = config.resolution || (this.Tools_settings && this.Tools_settings.get_setting('resolution')) || 72;
+			blob = await psdMod.export_psd_blob(layers, width, height, { filename: handle.name || 'image.psd', resolution });
 			if (!blob) throw new Error('Failed to export PSD.');
 		} else {
 			throw new Error('Unsupported save format: ' + format);
@@ -628,7 +630,11 @@ class File_save_class {
 			//link.click();
 
 			//save using lib
-			canvas.toBlob(function (blob) {
+			var dpi = config.resolution || (this.Tools_settings && this.Tools_settings.get_setting('resolution')) || 72;
+			canvas.toBlob(async function (blob) {
+				if (typeof embed_blob_dpi === 'function') {
+					blob = await embed_blob_dpi(blob, dpi);
+				}
 				filesaver.saveAs(blob, fname);
 			});
 		}
@@ -637,7 +643,11 @@ class File_save_class {
 			if (this.Helper.strpos(fname, '.jpg') == false)
 				fname = fname + ".jpg";
 
-			canvas.toBlob(function (blob) {
+			var dpi = config.resolution || (this.Tools_settings && this.Tools_settings.get_setting('resolution')) || 72;
+			canvas.toBlob(async function (blob) {
+				if (typeof embed_blob_dpi === 'function') {
+					blob = await embed_blob_dpi(blob, dpi);
+				}
 				filesaver.saveAs(blob, fname);
 			}, "image/jpeg", quality);
 		}
@@ -699,7 +709,8 @@ class File_save_class {
 			if (this.Helper.strpos(fname, '.psd') == false)
 				fname = fname + ".psd";
 			var psdMod = await import(/* webpackChunkName: "psd" */ './../../libs/psd.js');
-			await psdMod.export_psd(config.layers, config.WIDTH, config.HEIGHT, { filename: fname });
+			const resolution = config.resolution || (this.Tools_settings && this.Tools_settings.get_setting('resolution')) || 72;
+			await psdMod.export_psd(config.layers, config.WIDTH, config.HEIGHT, { filename: fname, resolution });
 		}
 		else if (type == 'VSD') {
 			//vsd - Visteras Studio Document

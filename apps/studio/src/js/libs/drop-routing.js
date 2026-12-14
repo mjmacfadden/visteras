@@ -4,7 +4,7 @@
  * empty/pristine document, or non-image files (PSD, .vsd, JSON, fonts...)
  * keep the old behavior of opening each file as its own document.
  */
-export const PLACEABLE_EXT = /\.(png|jpe?g|webp|gif|avif|bmp)$/i;
+export const PLACEABLE_EXT = /\.(png|jpe?g|webp|gif|avif|bmp|heic|heif|hif)$/i;
 
 export function is_placeable_image(file) {
 	if (!file) return false;
@@ -28,7 +28,7 @@ export function drop_mode({ files, shiftKey = false, hasDocument = true, documen
  * the file name, so it still counts as a real document to place into.
  */
 export function is_blank_start_document(isEmpty, title) {
-	return !!isEmpty && !/\.(png|jpe?g|webp|gif|avif|bmp|heic|heif|tiff?)$/i.test(String(title || ''));
+	return !!isEmpty && !/\.(png|jpe?g|webp|gif|avif|bmp|heic|heif|hif|tiff?)$/i.test(String(title || ''));
 }
 
 /** Photoshop "Resize Image During Place": shrink to fit the canvas, never enlarge; centered. */
