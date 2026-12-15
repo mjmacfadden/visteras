@@ -1324,14 +1324,19 @@ class GUI_properties_class {
 		let html = '<div class="properties_controls properties_text_controls">';
 		html += '<div class="properties_title trn">Type</div>';
 
-		// Font
+		// Font (custom picker so macOS/Chrome render each option in its real typeface)
+		const safeFontVal = String(fontVal || '');
+		const fontFamilyStyle = (safeFontVal && !safeFontVal.includes('...'))
+			? `font-family: &quot;${this.esc(safeFontVal)}&quot;, sans-serif;`
+			: '';
 		html += `<div class="properties_row" data-prop="font">
-			<select class="properties_select" id="prop_text_font" data-text-key="font">`;
-		for (const f of fontOptions) {
-			const sel = String(f) === String(fontVal) ? ' selected' : '';
-			html += `<option value="${this.esc(f)}"${sel}>${this.esc(f)}</option>`;
-		}
-		html += `</select></div>`;
+			<div class="font_picker properties_font_picker" id="prop_text_font_picker">
+				<button type="button" class="font_picker_button properties_select" id="prop_text_font"
+					data-text-key="font" data-value="${this.esc(safeFontVal)}"
+					aria-haspopup="listbox" aria-expanded="false"
+					style="${fontFamilyStyle}">${this.esc(safeFontVal || 'Select font')}</button>
+			</div>
+		</div>`;
 
 		// Size
 		html += `<div class="properties_row" data-prop="size">
@@ -1459,7 +1464,7 @@ class GUI_properties_class {
 			el.setAttribute('aria-pressed', pressed ? 'true' : 'false');
 		};
 
-		setSelect('prop_text_font', this.attr_value(attrs.font) || '');
+		this._sync_prop_font_button(target.querySelector('#prop_text_font'), this.attr_value(attrs.font) || '');
 		setNumber('prop_text_size', this.attr_value(attrs.size));
 		// Weight options may change with font — rebuild option list if needed
 		const weightEl = target.querySelector('#prop_text_weight');
@@ -1514,7 +1519,110 @@ class GUI_properties_class {
 		target.dataset.textSig = this.text_signature(attrs, layer);
 	}
 
+	_load_preview_font(fontName) {
+		if (!fontName || String(fontName).includes('...') || !app.FontManager) return;
+		const fontSource = (config.user_fonts && config.user_fonts[fontName])
+			? config.user_fonts[fontName].source
+			: (app.FontManager.getCachedSystemFonts && app.FontManager.getCachedSystemFonts().includes(fontName) ? 'local' : 'google');
+		app.FontManager.loadFont(fontName, fontSource);
+	}
+
+	_sync_prop_font_button(btn, value) {
+		if (!btn) return;
+		const val = String(value || '');
+		btn.dataset.value = val;
+		btn.textContent = val || 'Select font';
+		btn.style.fontFamily = (val && !val.includes('...')) ? `"${val}", sans-serif` : '';
+		this._load_preview_font(val);
+	}
+
+	close_prop_font_menu() {
+		if (this._prop_font_menu_cleanup) {
+			const cleanup = this._prop_font_menu_cleanup;
+			this._prop_font_menu_cleanup = null;
+			cleanup();
+		}
+	}
+
 	bind_text_control_events(target, layer_id) {
+		this.close_prop_font_menu();
+
+		const fontBtn = target.querySelector('#prop_text_font');
+		if (fontBtn) {
+			this._load_preview_font(fontBtn.dataset.value || '');
+			fontBtn.addEventListener('click', () => {
+				if (this._prop_font_menu && this._prop_font_menu.parentNode) {
+					this.close_prop_font_menu();
+					return;
+				}
+				const attrs = this.get_text_tool_attributes();
+				const values = (attrs && attrs.font && typeof attrs.font.values === 'function')
+					? attrs.font.values()
+					: (attrs && attrs.font && attrs.font.values) || ['Roboto'];
+				const currentVal = fontBtn.dataset.value || '';
+
+				const fontMenu = document.createElement('div');
+				fontMenu.className = 'font_picker_menu';
+				fontMenu.setAttribute('role', 'listbox');
+
+				const onDocumentMouseDown = (event) => {
+					if (fontBtn.contains(event.target) || fontMenu.contains(event.target)) return;
+					this.close_prop_font_menu();
+				};
+				const onDocumentKeyDown = (event) => {
+					if (event.key === 'Escape') this.close_prop_font_menu();
+				};
+
+				this._prop_font_menu = fontMenu;
+				this._prop_font_menu_cleanup = () => {
+					if (fontMenu.parentNode) fontMenu.parentNode.removeChild(fontMenu);
+					fontBtn.setAttribute('aria-expanded', 'false');
+					document.removeEventListener('mousedown', onDocumentMouseDown, true);
+					document.removeEventListener('keydown', onDocumentKeyDown, true);
+					if (this._prop_font_menu === fontMenu) this._prop_font_menu = null;
+				};
+
+				for (const value of values) {
+					const option = document.createElement('button');
+					option.type = 'button';
+					option.className = 'font_picker_option';
+					option.setAttribute('role', 'option');
+					option.setAttribute('aria-selected', String(String(currentVal) === String(value)));
+					let labelText = value || 'Select font';
+					if (config.user_fonts && config.user_fonts[value]) {
+						if (config.user_fonts[value].source === 'user_uploaded') {
+							labelText += ' (Custom)';
+						} else if (config.user_fonts[value].source === 'local') {
+							labelText += ' (System)';
+						}
+					}
+					option.textContent = labelText;
+					if (value && !String(value).includes('...')) {
+						option.style.fontFamily = `"${value}", sans-serif`;
+						this._load_preview_font(value);
+					}
+					option.addEventListener('click', () => {
+						this.close_prop_font_menu();
+						this._sync_prop_font_button(fontBtn, value);
+						this.apply_text_attr('font', value, { rebuild: true });
+					});
+					fontMenu.appendChild(option);
+				}
+
+				const rect = fontBtn.getBoundingClientRect();
+				const menuWidth = Math.max(rect.width, 200);
+				const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
+				fontMenu.style.left = left + 'px';
+				fontMenu.style.top = (rect.bottom + 4) + 'px';
+				fontMenu.style.width = menuWidth + 'px';
+				fontMenu.style.maxHeight = Math.max(120, window.innerHeight - rect.bottom - 12) + 'px';
+				document.body.appendChild(fontMenu);
+				fontBtn.setAttribute('aria-expanded', 'true');
+				document.addEventListener('mousedown', onDocumentMouseDown, true);
+				document.addEventListener('keydown', onDocumentKeyDown, true);
+			});
+		}
+
 		const selects = target.querySelectorAll('select[data-text-key]');
 		selects.forEach((sel) => {
 			sel.addEventListener('change', () => {

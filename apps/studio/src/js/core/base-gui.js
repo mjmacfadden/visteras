@@ -22,6 +22,7 @@ import Tools_translate_class from './../modules/tools/translate.js';
 import Tools_settings_class from './../modules/tools/settings.js';
 import Helper_class from './../libs/helpers.js';
 import zoomView from './../libs/zoomView.js';
+import { compute_split_heights, DEFAULT_MIN_PANEL_HEIGHT, resolve_layers_dock_drop } from './../libs/panel-resize.js';
 import alertify from './../../../node_modules/alertifyjs/build/alertify.min.js';
 
 var instance = null;
@@ -209,6 +210,7 @@ class Base_gui_class {
 		this.GUI_menu.render_main();
 		this.init_panel_tabs();
 		this.load_saved_changes();
+		this.init_sidebar_panel_resizers();
 
 		this.set_events();
 		this.load_translations();
@@ -268,6 +270,7 @@ class Base_gui_class {
 					_this.Helper.setCookie(this.dataset.target, 1);
 				else
 					_this.Helper.setCookie(this.dataset.target, 0);
+				_this.sync_sidebar_panel_layout();
 			});
 		}
 
@@ -636,6 +639,326 @@ class Base_gui_class {
 				target.classList.remove('hidden');
 			}
 		}
+		this.sync_sidebar_panel_layout();
+	}
+
+	/**
+	 * Keep `.panel_collapsed` classes and draggable `.panel_splitter` handles
+	 * in sync with visible/collapsed blocks inside `.sidebar_right`.
+	 */
+	sync_sidebar_panel_layout() {
+		const sidebar = document.querySelector('.sidebar_right');
+		if (!sidebar) return;
+
+		const stack = sidebar.querySelector('.sidebar_right_main_col') || sidebar;
+		const allBlocks = Array.from(sidebar.querySelectorAll('.block'));
+		for (const block of allBlocks) {
+			const toggle = block.querySelector(':scope > .toggle[data-target]');
+			const body = toggle ? document.getElementById(toggle.dataset.target) : null;
+			const isCollapsed = !!(body && body.classList.contains('hidden'));
+			block.classList.toggle('panel_collapsed', isCollapsed);
+		}
+
+		const children = Array.from(stack.children);
+		for (let i = 0; i < children.length; i++) {
+			const el = children[i];
+			if (!el.classList.contains('panel_splitter')) continue;
+			const above = this._find_adjacent_resizable_block(el, -1);
+			const below = this._find_adjacent_resizable_block(el, 1);
+			el.classList.toggle('hidden', !(above && below));
+		}
+	}
+
+	_find_adjacent_resizable_block(splitter, dir) {
+		let cur = dir < 0 ? splitter.previousElementSibling : splitter.nextElementSibling;
+		while (cur) {
+			if (cur.classList.contains('block') && !cur.classList.contains('hidden') && !cur.classList.contains('panel_collapsed')) {
+				return cur;
+			}
+			cur = dir < 0 ? cur.previousElementSibling : cur.nextElementSibling;
+		}
+		return null;
+	}
+
+	/**
+	 * Insert Photoshop-style draggable horizontal splitters between right-sidebar
+	 * panel blocks so each panel can be resized and scrolled independently.
+	 */
+	init_sidebar_panel_resizers() {
+		const sidebar = document.querySelector('.sidebar_right');
+		if (!sidebar || sidebar.dataset.resizersInitialized === '1') return;
+		sidebar.dataset.resizersInitialized = '1';
+
+		const blocks = Array.from(sidebar.children).filter((el) => el.classList.contains('block'));
+		for (let i = 1; i < blocks.length; i++) {
+			const splitter = document.createElement('div');
+			splitter.className = 'panel_splitter';
+			splitter.setAttribute('role', 'separator');
+			splitter.setAttribute('aria-orientation', 'horizontal');
+			splitter.title = 'Drag to resize panel (double-click to reset)';
+			sidebar.insertBefore(splitter, blocks[i]);
+
+			splitter.addEventListener('dblclick', () => {
+				const stack = splitter.parentElement || sidebar;
+				const allBlocks = Array.from(stack.children).filter((el) => el.classList.contains('block'));
+				for (const b of allBlocks) {
+					b.style.flex = '';
+					b.style.height = '';
+				}
+			});
+
+			splitter.addEventListener('pointerdown', (e) => {
+				if (e.button !== 0) return;
+				const topBlock = this._find_adjacent_resizable_block(splitter, -1);
+				const bottomBlock = this._find_adjacent_resizable_block(splitter, 1);
+				if (!topBlock || !bottomBlock) return;
+
+				e.preventDefault();
+				const startY = e.clientY;
+				const startTopH = topBlock.getBoundingClientRect().height;
+				const startBottomH = bottomBlock.getBoundingClientRect().height;
+
+				// Freeze all currently expanded blocks in this column to their live heights
+				// so only the two adjacent panels move during the drag.
+				const stack = splitter.parentElement || sidebar;
+				const expanded = Array.from(stack.children).filter(
+					(el) => el.classList.contains('block') && !el.classList.contains('hidden') && !el.classList.contains('panel_collapsed')
+				);
+				const lastExpanded = expanded[expanded.length - 1];
+				for (const b of expanded) {
+					if (b !== topBlock && b !== bottomBlock) {
+						const h = Math.round(b.getBoundingClientRect().height);
+						b.style.flex = (b === lastExpanded) ? `1 1 ${h}px` : `0 0 ${h}px`;
+					}
+				}
+
+				splitter.classList.add('dragging');
+				document.body.classList.add('resizing_panels');
+				if (typeof splitter.setPointerCapture === 'function') {
+					try { splitter.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+				}
+
+				const onMove = (ev) => {
+					const minTop = parseInt(getComputedStyle(topBlock).minHeight, 10) || DEFAULT_MIN_PANEL_HEIGHT;
+					const minBottom = parseInt(getComputedStyle(bottomBlock).minHeight, 10) || DEFAULT_MIN_PANEL_HEIGHT;
+					const next = compute_split_heights(startTopH, startBottomH, ev.clientY - startY, minTop, minBottom);
+					topBlock.style.flex = `0 0 ${next.topHeight}px`;
+					bottomBlock.style.flex = (bottomBlock === lastExpanded)
+						? `1 1 ${next.bottomHeight}px`
+						: `0 0 ${next.bottomHeight}px`;
+				};
+
+				const onUp = (ev) => {
+					splitter.classList.remove('dragging');
+					document.body.classList.remove('resizing_panels');
+					window.removeEventListener('pointermove', onMove);
+					window.removeEventListener('pointerup', onUp);
+					window.removeEventListener('pointercancel', onUp);
+					if (typeof splitter.releasePointerCapture === 'function') {
+						try { splitter.releasePointerCapture(ev.pointerId); } catch (_) { /* ignore */ }
+					}
+				};
+
+				window.addEventListener('pointermove', onMove);
+				window.addEventListener('pointerup', onUp);
+				window.addEventListener('pointercancel', onUp);
+			});
+		}
+
+		// Keep splitters synced if Window menu shows/hides panels dynamically.
+		if (typeof MutationObserver === 'function') {
+			let syncing = false;
+			const observer = new MutationObserver(() => {
+				if (syncing) return;
+				syncing = true;
+				try {
+					this.sync_sidebar_panel_layout();
+				} finally {
+					syncing = false;
+				}
+			});
+			for (const b of blocks) {
+				observer.observe(b, { attributes: true, attributeFilter: ['class'] });
+			}
+		}
+
+		this.init_layers_panel_dock_drag();
+
+		// Restore saved Layers dock mode ('left' full-height column vs 'stacked').
+		if (this.Helper.getCookie('layers_panel_dock') === 'left') {
+			this.set_layers_dock_mode('left', { silent: true });
+		}
+
+		this.sync_sidebar_panel_layout();
+	}
+
+	/**
+	 * Dock the Layers panel either as its own full-height column to the left of
+	 * the other right-sidebar panels ('left'), or stacked inside the main column ('stacked').
+	 */
+	set_layers_dock_mode(mode, options = {}) {
+		const sidebar = document.querySelector('.sidebar_right');
+		if (!sidebar) return;
+		const layersBlock = sidebar.querySelector('.block.layers');
+		if (!layersBlock) return;
+
+		const wantLeft = mode === 'left';
+		const isLeft = sidebar.classList.contains('layers_docked_left');
+		if (wantLeft === isLeft) return;
+
+		if (wantLeft) {
+			const layersCol = document.createElement('div');
+			layersCol.className = 'sidebar_right_layers_col';
+			const mainCol = document.createElement('div');
+			mainCol.className = 'sidebar_right_main_col';
+
+			const children = Array.from(sidebar.children);
+			for (const child of children) {
+				if (child === layersBlock) {
+					layersCol.appendChild(child);
+				} else {
+					mainCol.appendChild(child);
+				}
+			}
+
+			// Ensure Layers is expanded when docked as a full-height column.
+			const wrapper = document.getElementById('toggle_layers_wrapper');
+			if (wrapper && wrapper.classList.contains('hidden')) {
+				wrapper.classList.remove('hidden');
+				const hdr = layersBlock.querySelector(':scope > .toggle');
+				if (hdr) hdr.classList.remove('toggled');
+				this.Helper.setCookie('toggle_layers_wrapper', 1);
+			}
+			layersBlock.style.flex = '';
+			layersBlock.style.height = '';
+
+			sidebar.appendChild(layersCol);
+			sidebar.appendChild(mainCol);
+			sidebar.classList.add('layers_docked_left');
+		} else {
+			const layersCol = sidebar.querySelector('.sidebar_right_layers_col');
+			const mainCol = sidebar.querySelector('.sidebar_right_main_col');
+			if (mainCol) {
+				while (mainCol.firstChild) {
+					sidebar.appendChild(mainCol.firstChild);
+				}
+				mainCol.remove();
+			}
+			if (layersCol) {
+				while (layersCol.firstChild) {
+					sidebar.appendChild(layersCol.firstChild);
+				}
+				layersCol.remove();
+			}
+			layersBlock.style.flex = '';
+			layersBlock.style.height = '';
+			sidebar.classList.remove('layers_docked_left');
+		}
+
+		const header = layersBlock.querySelector(':scope > .panel_tabs_header');
+		if (header) {
+			header.title = wantLeft
+				? 'Drag right to dock Layers back into the main column'
+				: 'Drag left to dock Layers as a full-height column';
+		}
+
+		if (!options.silent) {
+			this.Helper.setCookie('layers_panel_dock', wantLeft ? 'left' : 'stacked');
+		}
+		this.sync_sidebar_panel_layout();
+		if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+			window.dispatchEvent(new Event('resize'));
+		}
+	}
+
+	/**
+	 * Enable dragging the Layers panel header left to dock it as a full-height
+	 * column (and dragging right to dock it back into the main column).
+	 */
+	init_layers_panel_dock_drag() {
+		const sidebar = document.querySelector('.sidebar_right');
+		if (!sidebar) return;
+		const layersBlock = sidebar.querySelector('.block.layers');
+		const header = layersBlock && layersBlock.querySelector(':scope > .panel_tabs_header');
+		if (!header || header.dataset.dockDragInitialized === '1') return;
+		header.dataset.dockDragInitialized = '1';
+		header.title = 'Drag left to dock Layers as a full-height column';
+
+		let suppressNextClick = false;
+		header.addEventListener('click', (e) => {
+			if (suppressNextClick) {
+				suppressNextClick = false;
+				e.preventDefault();
+				e.stopImmediatePropagation();
+			}
+		}, true);
+
+		header.addEventListener('pointerdown', (e) => {
+			if (e.button !== 0) return;
+			const startX = e.clientX;
+			const startY = e.clientY;
+			let dragging = false;
+			let ghost = null;
+			let pendingTarget = null;
+
+			const clearIndicators = () => {
+				sidebar.classList.remove('dock_drop_left');
+				const mainCol = sidebar.querySelector('.sidebar_right_main_col');
+				if (mainCol) mainCol.classList.remove('dock_drop_stack');
+			};
+
+			const onMove = (ev) => {
+				const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+				if (!dragging) {
+					if (dist < 8) return;
+					dragging = true;
+					suppressNextClick = true;
+					ghost = document.createElement('div');
+					ghost.className = 'panel_dock_ghost';
+					ghost.textContent = 'Layers';
+					document.body.appendChild(ghost);
+				}
+
+				if (ghost) {
+					ghost.style.left = (ev.clientX + 12) + 'px';
+					ghost.style.top = (ev.clientY - 12) + 'px';
+				}
+
+				const currentMode = sidebar.classList.contains('layers_docked_left') ? 'left' : 'stacked';
+				const mainCol = sidebar.querySelector('.sidebar_right_main_col');
+				const sidebarRect = sidebar.getBoundingClientRect();
+				const mainColRect = mainCol ? mainCol.getBoundingClientRect() : null;
+				pendingTarget = resolve_layers_dock_drop(currentMode, ev.clientX, sidebarRect, mainColRect);
+
+				clearIndicators();
+				if (pendingTarget === 'left') {
+					sidebar.classList.add('dock_drop_left');
+				} else if (pendingTarget === 'stacked' && mainCol) {
+					mainCol.classList.add('dock_drop_stack');
+				}
+			};
+
+			const onUp = () => {
+				window.removeEventListener('pointermove', onMove);
+				window.removeEventListener('pointerup', onUp);
+				window.removeEventListener('pointercancel', onUp);
+				clearIndicators();
+				if (ghost && ghost.parentNode) ghost.parentNode.removeChild(ghost);
+				ghost = null;
+
+				if (dragging) {
+					if (pendingTarget === 'left' || pendingTarget === 'stacked') {
+						this.set_layers_dock_mode(pendingTarget);
+					}
+					// Clear click suppression after the current click turn completes.
+					setTimeout(() => { suppressNextClick = false; }, 0);
+				}
+			};
+
+			window.addEventListener('pointermove', onMove);
+			window.addEventListener('pointerup', onUp);
+			window.addEventListener('pointercancel', onUp);
+		});
 	}
 
 	load_translations() {
