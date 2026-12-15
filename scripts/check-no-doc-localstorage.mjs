@@ -26,6 +26,7 @@ export const ALLOWLIST = [
   // Collage
   { file: 'apps/collage/js/app.js', key: "'visteras_pixabay_endpoint'", reason: 'Pixabay proxy endpoint setting' },
   { file: 'apps/collage/js/app.js', key: "'visteras_pixabay_key'", reason: 'user-supplied Pixabay API key setting' },
+  { file: 'apps/collage/js/loc-net.js', key: 'storageKey', reason: 'transient LOC search response cache (stale fallback, never documents)' },
   // Publish
   { file: 'apps/publish/src/lib/rss.ts', key: 'FEED_CACHE_PREFIX + url', reason: 'transient RSS feed response cache (stale fallback, no user document content)' },
   { file: 'apps/publish/src/lib/settings.ts', key: 'COMIC_OPT_IN_KEY', reason: 'comic opt-in preferences' },
